@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Üyelik">
+<meta name="theme-color" content="#24405c">
+<title>Üyelik Takip</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.4 system-ui, sans-serif; background: #eef0f3; color: #17212b; }
+  header { position: sticky; top: 0; background: #24405c; color: #fff; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; }
+  #ozet { font-size: 15px; margin-bottom: 8px; }
+  input, button { font: inherit; }
+  input { width: 100%; padding: 11px; border: 1px solid #bbc3cc; border-radius: 10px; background: #fff; color: #17212b; }
+  button, .dugme { padding: 11px 14px; border: 0; border-radius: 10px; background: #dde3ea; color: #17212b; cursor: pointer; text-decoration: none; text-align: center; }
+  .ana { background: #1d7a46; color: #fff; }
+  main { padding: 12px 12px 110px; max-width: 640px; margin: auto; }
+  .kart { background: #fff; border-radius: 14px; padding: 14px; margin-bottom: 10px; border-left: 8px solid #cfd6de; }
+  .doldu { border-color: #d63a2f; background: #fdeceb; }
+  .bitiyor { border-color: #e0a100; background: #fff6da; }
+  .uye { border-color: #1d7a46; }
+  .kart h2 { margin: 0; font-size: 19px; overflow-wrap: anywhere; }
+  .durum { font-weight: 600; }
+  .bilgi { color: #4a5663; font-size: 15px; }
+  .sira { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .sira > * { flex: 1 1 auto; }
+  #ekle { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 4px 14px #0004; padding: 15px 20px; }
+  .bos { text-align: center; color: #4a5663; padding: 30px 10px; }
+  dialog { border: 0; border-radius: 16px; padding: 18px; width: min(92vw, 420px); }
+  dialog::backdrop { background: #0008; }
+  label { display: block; margin-bottom: 10px; font-size: 15px; }
+</style>
+</head>
+<body>
+<header>
+  <div id="ozet"></div>
+  <input id="ara" type="search" placeholder="Galeri adı ya da telefon ara">
+</header>
+<main>
+  <div id="liste"></div>
+  <div class="sira">
+    <button id="yedekAl">Yedek al</button>
+    <button id="yedekYukle">Yedek yükle</button>
+    <input id="dosya" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p class="bilgi">Liste yalnız bu telefonda durur. Arada bir yedek al.</p>
+</main>
+<button id="ekle" class="ana">+ Galeri ekle</button>
+
+<dialog id="pencere">
+  <form method="dialog" id="form">
+    <h2 id="baslik"></h2>
+    <label>Galeri adı<input name="ad" required></label>
+    <label>Telefon<input name="tel" type="tel"></label>
+    <label>Aylık ücret (TL)<input name="ucret" type="number" min="0" inputmode="numeric" required></label>
+    <label>Kalan ücretsiz video<input name="ucretsiz" type="number" min="0" inputmode="numeric" required></label>
+    <label>Üyelik bitişi (üye değilse boş bırak)<input name="bitis" type="date"></label>
+    <div class="sira">
+      <button type="button" id="vazgec">Vazgeç</button>
+      <button class="ana">Kaydet</button>
+    </div>
+    <div class="sira"><button type="button" id="sil">Bu galeriyi sil</button></div>
+  </form>
+</dialog>
+
+<script>
+const ANAHTAR = "galeriler", UCRETSIZ = 3, UCRET = 650, GUN = 30, YAKIN = 7;
+const $ = id => document.getElementById(id);
+let bozuk = false;
+
+function oku() {
+  try {
+    const l = JSON.parse(localStorage.getItem(ANAHTAR) || "[]");
+    if (!gecerli(l)) throw 0;
+    return l;
+  } catch (e) { bozuk = true; return []; }
+}
+const gecerli = l => Array.isArray(l) && l.every(g => g && typeof g.ad === "string" && typeof g.tel === "string"
+  && (!g.bitis || /^\d{4}-\d{2}-\d{2}$/.test(g.bitis)));
+let liste = oku();
+
+function kaydet(yeni) {
+  if (bozuk) { alert("Kayıtlı liste okunamadı, üstüne yazmıyorum. Önce 'Yedek yükle' ile yedeğini yükle."); return false; }
+  try { localStorage.setItem(ANAHTAR, JSON.stringify(yeni)); }
+  catch (e) { alert("Kaydedilemedi. Gizli sekmede olabilirsin."); return false; }
+  liste = yeni;
+  goster();
+  return true;
+}
+
+// tarihler gün sayısı olarak hesaplanır (saat farkı karışmasın)
+const gunNo = iso => Date.parse(iso + "T00:00:00Z") / 86400000;
+const isoGun = n => new Date(n * 86400000).toISOString().slice(0, 10);
+const bugun = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000; };
+const tarih = iso => iso.split("-").reverse().join(".");
+const para = n => Number(n).toLocaleString("tr-TR") + " TL";
+const rakam = x => x.replace(/\D/g, "");
+
+function durum(g) {
+  if (g.bitis) {
+    const kalan = gunNo(g.bitis) - bugun();
+    if (kalan < 0) return [0, `Süresi doldu (${-kalan} gün önce)`, "doldu"];
+    if (kalan <= YAKIN) return [1, kalan === 0 ? "Bugün bitiyor" : `Bitiyor (${kalan} gün kaldı)`, "bitiyor"];
+    return [4, "Üye", "uye"];
+  }
+  if ((g.ucretsiz || 0) <= 0) return [2, "Deneme bitti", "bitiyor"];
+  return [3, "Deneme", ""];
+}
+
+function ogr(tur, sinif, yazi) {
+  const e = document.createElement(tur);
+  if (sinif) e.className = sinif;
+  if (yazi !== undefined) e.textContent = yazi;
+  return e;
+}
+function dugme(yazi, is_, sinif) {
+  const b = ogr("button", sinif, yazi);
+  b.onclick = is_;
+  return b;
+}
+
+function goster() {
+  const aranan = $("ara").value.trim().toLocaleLowerCase("tr");
+  const d = liste.map(g => durum(g)[0]);
+  const say = (...k) => d.filter(x => k.includes(x)).length;
+  $("ozet").textContent = `${d.length} galeri • ${say(1, 4)} üye • ${say(1)} bitiyor • ${say(0)} süresi doldu`;
+  const kutu = $("liste");
+  kutu.textContent = "";
+  const sirali = [...liste].sort((a, b) => durum(a)[0] - durum(b)[0]
+    || (a.bitis || "9").localeCompare(b.bitis || "9") || a.ad.localeCompare(b.ad, "tr"));
+  for (const g of sirali) {
+    if (aranan && !g.ad.toLocaleLowerCase("tr").includes(aranan) && !(rakam(aranan) && rakam(g.tel).includes(rakam(aranan)))) continue;
+    const [, yazi, sinif] = durum(g);
+    const k = ogr("div", "kart " + sinif);
+    k.append(ogr("h2", "", g.ad), ogr("div", "durum", yazi),
+      ogr("div", "bilgi", (g.bitis ? "Bitiş: " + tarih(g.bitis) : "Ücretsiz video: " + (g.ucretsiz || 0)) + " • Aylık " + para(g.ucret ?? UCRET)));
+    if (g.tel) {
+      const a = ogr("a", "bilgi", g.tel);
+      a.href = "tel:" + rakam(g.tel);
+      k.append(a);
+    }
+    const s = ogr("div", "sira");
+    s.append(dugme("Ödeme aldım", () => odeme(g), "ana"));
+    if (!g.bitis && g.ucretsiz > 0) s.append(dugme("1 video kullandı", () => degistir(g, { ucretsiz: g.ucretsiz - 1 })));
+    s.append(dugme("Düzelt", () => form(g)));
+    k.append(s);
+    kutu.append(k);
+  }
+  if (!kutu.children.length) kutu.append(ogr("div", "bos", liste.length ? "Aramaya uyan galeri yok." : "Henüz galeri yok. Aşağıdaki '+ Galeri ekle' ile başla."));
+}
+
+const degistir = (g, alan) => kaydet(liste.map(x => x === g ? { ...g, ...alan } : x));
+
+function odeme(g) {
+  const yeni = isoGun(Math.max(g.bitis ? gunNo(g.bitis) : bugun(), bugun()) + GUN);
+  if (!confirm(`${g.ad}\n${para(g.ucret ?? UCRET)}\n\nÜyelik ${tarih(yeni)} gününe kadar uzatılsın mı?`)) return;
+  if (!degistir(g, { bitis: yeni })) return;
+  const no = rakam(g.tel);
+  // prompt: komut seçili gelir, telefonda kopyalanabilir
+  prompt("Uzatıldı. Botun da bilmesi için WhatsApp'tan bota bunu yaz:", no.length >= 10 ? "/uye " + no : "/uye (telefonu eksik)");
+}
+
+let acik = null;
+function form(g) {
+  acik = g;
+  const f = $("form");
+  $("baslik").textContent = g ? "Galeriyi düzelt" : "Yeni galeri";
+  f.ad.value = g ? g.ad : "";
+  f.tel.value = g ? g.tel : "";
+  f.ucret.value = g ? g.ucret ?? UCRET : UCRET;
+  f.ucretsiz.value = g ? g.ucretsiz || 0 : UCRETSIZ;
+  f.bitis.value = g && g.bitis || "";
+  $("sil").hidden = !g;
+  $("pencere").showModal();
+}
+
+$("form").onsubmit = e => {
+  const f = e.target;
+  const kayit = { ad: f.ad.value.trim(), tel: f.tel.value.trim(), ucretsiz: Number(f.ucretsiz.value), ucret: Number(f.ucret.value), bitis: f.bitis.value || null };
+  if (!kayit.ad) { e.preventDefault(); alert("Galeri adını yaz."); return; }
+  const son = rakam(kayit.tel).slice(-10);
+  if (son.length === 10 && liste.some(x => x !== acik && rakam(x.tel).slice(-10) === son)
+      && !confirm("Bu telefon listede zaten var. Yine de kaydedilsin mi?")) { e.preventDefault(); return; }
+  if (!kaydet(acik ? liste.map(x => x === acik ? kayit : x) : [...liste, kayit])) e.preventDefault();
+};
+$("vazgec").onclick = () => $("pencere").close();
+$("sil").onclick = () => {
+  if (confirm(acik.ad + " listeden silinsin mi?") && kaydet(liste.filter(x => x !== acik))) $("pencere").close();
+};
+$("ekle").onclick = () => form(null);
+$("ara").oninput = goster;
+
+$("yedekAl").onclick = async () => {
+  const ad = `galeriler-${isoGun(bugun())}.json`;
+  const dosya = new File([JSON.stringify(liste, null, 1)], ad, { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [dosya] })) {
+    try { await navigator.share({ files: [dosya] }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(dosya);
+  a.download = ad;
+  a.click();
+};
+$("yedekYukle").onclick = () => $("dosya").click();
+$("dosya").onchange = async e => {
+  const d = e.target.files[0];
+  e.target.value = "";
+  if (!d) return;
+  let yeni;
+  try { yeni = JSON.parse(await d.text()); if (!gecerli(yeni)) throw 0; }
+  catch (x) { alert("Bu dosya bir üyelik yedeği değil."); return; }
+  if (!confirm(`Yedekte ${yeni.length} galeri var. Şimdiki listenin (${liste.length} galeri) yerine geçsin mi?`)) return;
+  bozuk = false;
+  kaydet(yeni);
+};
+
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+goster();
+if (bozuk) alert("Kayıtlı liste okunamadı. Dokunmadım; yedeğin varsa 'Yedek yükle' ile geri getir.");
+</script>
+</body>
+</html>
